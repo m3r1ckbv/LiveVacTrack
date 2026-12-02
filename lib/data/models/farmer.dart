@@ -9,6 +9,7 @@ class Farmer {
     this.contactNo,
     this.registeredBy,
     this.createdAt,
+    this.animalCount = 0,
   });
 
   final String id;
@@ -18,6 +19,11 @@ class Farmer {
   final String? contactNo;
   final String? registeredBy;
   final DateTime? createdAt;
+
+  /// Number of animals registered to this farmer. A counter kept on the
+  /// farmer (denormalized): `animals` where farmerId == id is the source of
+  /// truth, and adding an animal increments it in the same batch.
+  final int animalCount;
 
   String get initials {
     final List<String> parts =
@@ -41,6 +47,7 @@ class Farmer {
       contactNo: contactNo ?? this.contactNo,
       registeredBy: registeredBy,
       createdAt: createdAt,
+      animalCount: animalCount,
     );
   }
 
@@ -53,6 +60,7 @@ class Farmer {
       contactNo: map['contactNo'] as String?,
       registeredBy: map['registeredBy'] as String?,
       createdAt: dateFromValue(map['createdAt']),
+      animalCount: (map['animalCount'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -63,5 +71,6 @@ class Farmer {
         if (contactNo != null && contactNo!.isNotEmpty) 'contactNo': contactNo,
         'registeredBy': registeredBy,
         'createdAt': createdAt ?? DateTime.now(),
+        'animalCount': animalCount,
       };
 }

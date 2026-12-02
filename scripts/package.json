@@ -4,7 +4,9 @@
   "description": "Admin tools for LiveVacTrack staff account provisioning",
   "main": "provision-user.js",
   "scripts": {
-    "provision-user": "node provision-user.js"
+    "provision-user": "node provision-user.js",
+    "seed-sample-data": "node seed-sample-data.js",
+    "migrate-to-subcollections": "node migrate-to-subcollections.js"
   },
   "dependencies": {
     "commander": "^12.1.0",

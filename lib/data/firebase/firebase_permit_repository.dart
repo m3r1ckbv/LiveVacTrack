@@ -47,11 +47,13 @@ class FirebasePermitRepository implements PermitRepository {
             doc.exists ? Permit.fromMap(doc.id, doc.data()!) : null);
   }
 
+  /// The inspector's own scan history, read from the denormalized copy in
+  /// `users/{inspectorUid}/scanHistory`. One subcollection read; no filter
+  /// or composite index needed.
   @override
   Stream<List<Verification>> watchVerifications(String inspectorUid) {
     return _firestore
-        .collection(FirestorePaths.verifications)
-        .where('inspectorUid', isEqualTo: inspectorUid)
+        .collection(FirestorePaths.inspectorScanHistory(inspectorUid))
         .orderBy('scannedAt', descending: true)
         .limit(30)
         .snapshots()
@@ -61,6 +63,9 @@ class FirebasePermitRepository implements PermitRepository {
             .toList());
   }
 
+  /// Every inspector's scans of one animal, from the top-level
+  /// `verifications` collection (source of truth; index: animalId,
+  /// scannedAt).
   @override
   Stream<List<Verification>> watchVerificationsForAnimal(String animalId) {
     return _firestore
@@ -355,9 +360,14 @@ class FirebasePermitRepository implements PermitRepository {
     );
   }
 
-  /// Records the scan in the inspector's history. Not awaited: offline the
-  /// write waits in Firestore's queue until the device reconnects, and the
-  /// result must not wait for it.
+  /// Records the scan twice, in one atomic batch with the same document id:
+  /// - `verifications/{id}`: source of truth (permit and animal history)
+  /// - `users/{inspectorUid}/scanHistory/{id}`: denormalized copy for the
+  ///   inspector's History tab.
+  /// Scans are never edited, so the copies cannot drift apart.
+  ///
+  /// Not awaited: offline the batch waits in Firestore's queue until the
+  /// device reconnects, and the result must not wait for it.
   void _logScan({
     required String permitId,
     required String animalId,
@@ -379,11 +389,19 @@ class FirebasePermitRepository implements PermitRepository {
       wasOffline: wasOffline,
       signatureValid: signatureValid,
     );
+    final DocumentReference<Map<String, dynamic>> scanRef =
+        _firestore.collection(FirestorePaths.verifications).doc();
+    final Map<String, dynamic> data = verification.toMap();
+    final WriteBatch batch = _firestore.batch()
+      ..set(scanRef, data)
+      ..set(
+        _firestore
+            .collection(FirestorePaths.inspectorScanHistory(inspector.id))
+            .doc(scanRef.id),
+        data,
+      );
     unawaited(
-      _firestore
-          .collection(FirestorePaths.verifications)
-          .add(verification.toMap())
-          .then((_) {}, onError: (Object error) {
+      batch.commit().then((_) {}, onError: (Object error) {
         debugPrint('Could not log the scan: $error');
       }),
     );

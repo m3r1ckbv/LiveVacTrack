@@ -10,6 +10,7 @@ import '../molecules/confirm_dialog.dart';
 import '../organisms/app_shell.dart';
 import '../organisms/profile_view.dart';
 import '../organisms/staff_account_view.dart';
+import 'notifications_page.dart';
 import 'page_helpers.dart';
 import 'staff_account_form_page.dart';
 import 'change_password_page.dart';
@@ -97,6 +98,7 @@ class _AdminShellPageState extends ConsumerState<AdminShellPage> {
 
     return AppShell(
       title: 'Super admin',
+      actions: <Widget>[NotificationBell(user: widget.user)],
       offline: ref.watch(isOfflineProvider),
       tabs: <ShellTab>[
         ShellTab(

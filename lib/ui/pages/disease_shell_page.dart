@@ -10,6 +10,7 @@ import '../organisms/app_shell.dart';
 import '../organisms/declare_quarantine_form.dart';
 import '../organisms/profile_view.dart';
 import '../organisms/quarantine_list_view.dart';
+import 'notifications_page.dart';
 import 'page_helpers.dart';
 import 'change_password_page.dart';
 
@@ -29,6 +30,7 @@ class DiseaseShellPage extends ConsumerWidget {
 
     return AppShell(
       title: 'Disease control',
+      actions: <Widget>[NotificationBell(user: user)],
       offline: ref.watch(isOfflineProvider),
       tabs: <ShellTab>[
         ShellTab(

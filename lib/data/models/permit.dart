@@ -111,5 +111,7 @@ class Permit {
         'issuedAt': issuedAt ?? DateTime.now(),
         'createdAt': createdAt ?? DateTime.now(),
         if (originAreaId != null) 'originAreaId': originAreaId,
+        // Array: every barangay a quarantine can cover this permit through.
+        'quarantineAreaIds': quarantineAreaIds,
       };
 }

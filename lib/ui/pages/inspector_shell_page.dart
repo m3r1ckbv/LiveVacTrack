@@ -14,6 +14,7 @@ import '../organisms/permit_verifier_view.dart';
 import '../organisms/profile_view.dart';
 import '../organisms/quarantine_list_view.dart';
 import '../organisms/verification_history_view.dart';
+import 'notifications_page.dart';
 import 'page_helpers.dart';
 import 'permit_verify_page.dart';
 import 'change_password_page.dart';
@@ -41,6 +42,7 @@ class InspectorShellPage extends ConsumerWidget {
 
     return AppShell(
       title: 'Checkpoint',
+      actions: <Widget>[NotificationBell(user: user)],
       offline: offline,
       tabs: <ShellTab>[
         ShellTab(
@@ -102,7 +104,7 @@ class InspectorShellPage extends ConsumerWidget {
           ),
         ),
         ShellTab(
-          label: 'Alerts',
+          label: 'Quarantines',
           icon: Icons.notifications_none_rounded,
           selectedIcon: Icons.notifications_rounded,
           child: QuarantineListView(

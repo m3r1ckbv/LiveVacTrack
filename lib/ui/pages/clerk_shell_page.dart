@@ -15,6 +15,7 @@ import '../organisms/issue_permit_form.dart';
 import '../organisms/permit_list_view.dart';
 import '../organisms/profile_view.dart';
 import '../organisms/quarantine_list_view.dart';
+import 'notifications_page.dart';
 import 'page_helpers.dart';
 import 'permit_detail_page.dart';
 import 'change_password_page.dart';
@@ -40,6 +41,7 @@ class ClerkShellPage extends ConsumerWidget {
 
     return AppShell(
       title: 'Permit office',
+      actions: <Widget>[NotificationBell(user: user)],
       offline: ref.watch(isOfflineProvider),
       tabs: <ShellTab>[
         ShellTab(
@@ -96,7 +98,7 @@ class ClerkShellPage extends ConsumerWidget {
           ),
         ),
         ShellTab(
-          label: 'Alerts',
+          label: 'Quarantines',
           icon: Icons.notifications_none_rounded,
           selectedIcon: Icons.notifications_rounded,
           child: QuarantineListView(

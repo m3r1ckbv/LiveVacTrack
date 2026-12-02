@@ -1,13 +1,16 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../core/constants/firestore_paths.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/errors/error_mapper.dart';
 import '../enums/user_role.dart';
 import '../models/staff_member.dart';
+import '../repositories/notification_repository.dart';
 import '../services/staff_account_service.dart';
+import 'firebase_notification_repository.dart';
 
 /// Live mode: creates staff accounts directly from the admin's device, so it
 /// works on the free Spark plan without the `createStaffAccount` Cloud
@@ -94,6 +97,8 @@ class FirebaseStaffAccountService implements StaffAccountService {
           'role': userRole.wire,
           'areaId': area,
           'areaName': areaName.trim().isEmpty ? area : areaName.trim(),
+          'disabled': false,
+          'createdBy': _auth.currentUser?.uid,
           'createdAt': FieldValue.serverTimestamp(),
         },
       );
@@ -103,12 +108,48 @@ class FirebaseStaffAccountService implements StaffAccountService {
       try {
         await newUser.delete();
       } catch (_) {}
-      throw ErrorMapper.firestore(error);
-    } finally {
       await provisioningAuth.signOut();
+      throw ErrorMapper.firestore(error);
     }
+    await provisioningAuth.signOut();
+
+    // The welcome notice is extra. It is written after the profile, so the
+    // account is created even if it fails (for example while the deployed
+    // rules predate the notifications subcollection).
+    await _sendWelcome(
+      uid: newUser.uid,
+      displayName: name,
+      roleLabel: userRole.label,
+    );
 
     return StaffAccountResult(uid: newUser.uid, email: normalisedEmail);
+  }
+
+  /// Adds the first item to the new user's inbox:
+  /// `users/{uid}/notifications`.
+  Future<void> _sendWelcome({
+    required String uid,
+    required String displayName,
+    required String roleLabel,
+  }) async {
+    try {
+      await _firestore
+          .collection(FirestorePaths.userNotifications(uid))
+          .add(
+            FirebaseNotificationRepository.newDocument(
+              NotificationTemplates.accountCreated(
+                id: '',
+                displayName: displayName,
+                roleLabel: roleLabel,
+                createdBy: _auth.currentUser?.uid ?? '',
+                at: DateTime.now(),
+              ),
+            ),
+          )
+          .timeout(const Duration(seconds: 15));
+    } catch (error) {
+      debugPrint('Could not add the welcome notification: $error');
+    }
   }
 
   @override

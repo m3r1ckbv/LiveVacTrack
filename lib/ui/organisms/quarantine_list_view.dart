@@ -85,7 +85,7 @@ class _QuarantineListViewState extends State<QuarantineListView> {
     }
 
     final Widget content = ListTemplate(
-      title: 'Quarantine alerts',
+      title: 'Quarantines',
       subtitle: active.isEmpty
           ? 'No active quarantines'
           : '${active.length} active area quarantine(s)',

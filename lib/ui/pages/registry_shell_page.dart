@@ -14,6 +14,7 @@ import '../organisms/profile_view.dart';
 import 'animal_detail_page.dart';
 import 'animal_form_page.dart';
 import 'farmer_form_page.dart';
+import 'notifications_page.dart';
 import 'page_helpers.dart';
 import 'change_password_page.dart';
 
@@ -33,6 +34,7 @@ class RegistryShellPage extends ConsumerWidget {
 
     return AppShell(
       title: 'Registry office',
+      actions: <Widget>[NotificationBell(user: user)],
       offline: ref.watch(isOfflineProvider),
       tabs: <ShellTab>[
         ShellTab(

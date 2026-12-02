@@ -60,13 +60,25 @@ class FirebaseRegistryRepository implements RegistryRepository {
     }
   }
 
+  /// Saves the animal and, in the same batch, increments the owner's
+  /// `farmers/{farmerId}.animalCount`. The animal also carries a copy of the
+  /// farmer's name (`farmerName`) so lists need no second read.
   @override
   Future<void> addAnimal(Animal animal) async {
     try {
-      await _firestore
-          .collection(FirestorePaths.animals)
-          .doc(animal.id)
-          .set(animal.toMap());
+      final WriteBatch batch = _firestore.batch()
+        ..set(
+          _firestore.collection(FirestorePaths.animals).doc(animal.id),
+          <String, dynamic>{
+            ...animal.toMap(),
+            'vaccinationCount': 0,
+          },
+        )
+        ..update(
+          _firestore.collection(FirestorePaths.farmers).doc(animal.farmerId),
+          <String, dynamic>{'animalCount': FieldValue.increment(1)},
+        );
+      await batch.commit();
     } catch (error) {
       throw ErrorMapper.firestore(error);
     }

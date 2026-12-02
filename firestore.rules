@@ -56,12 +56,84 @@ service cloud.firestore {
                     && request.resource.data.role != 'admin';
 
       allow delete: if false;
+
+      // Subcollection: the staff member's inbox. Any active staff account may
+      // add a notification (declaring a quarantine notifies every clerk and
+      // inspector), but only the owner can read it, mark it read or delete it.
+      match /notifications/{notificationId} {
+        allow read, delete: if isActive() && request.auth.uid == uid;
+
+        allow create: if isActive()
+                      && request.resource.data.keys().hasAll(
+                           ['type', 'title', 'message', 'read', 'createdAt'])
+                      && request.resource.data.title is string
+                      && request.resource.data.message is string
+                      && request.resource.data.read == false;
+
+        allow update: if isActive()
+                      && request.auth.uid == uid
+                      && request.resource.data.diff(resource.data)
+                           .affectedKeys().hasOnly(['read', 'readAt']);
+      }
+
+      // Subcollection: the inspector's scan history, a denormalized copy of
+      // their documents in /verifications (same ids, written in the same
+      // batch). The inspector reads their own; the super admin can audit it.
+      // Inspectors add only their own scans; a scan is never edited.
+      match /scanHistory/{scanId} {
+        allow read: if isActive()
+                    && (request.auth.uid == uid || profile().role == 'admin');
+        allow create: if isActive()
+                      && request.auth.uid == uid
+                      && request.resource.data.inspectorUid == uid
+                      && request.resource.data.permitId is string
+                      && request.resource.data.scannedAt is timestamp;
+        allow update, delete: if false;
+      }
     }
 
-    // Data collections: any active staff account (signed in, has a profile,
-    // not deactivated or removed).
-    match /{collection}/{document=**} {
-      allow read, write: if collection != 'users' && isActive();
+    // Top-level data collections (farmers, animals, permits, quarantines):
+    // any active staff account (signed in, has a profile, not deactivated
+    // or removed). Only top-level documents match here; the append-only
+    // collections and each subcollection have their own rules below.
+    match /{collection}/{docId} {
+      allow read, write: if !(collection in ['users', 'vaccinations', 'verifications'])
+                         && isActive();
+    }
+
+    // Source of truth for every shot. Append-only: a recorded vaccination is
+    // never edited or deleted (its copy under the animal must stay equal).
+    match /vaccinations/{vaccinationId} {
+      allow read: if isActive();
+      allow create: if isActive()
+                    && request.resource.data.animalId is string
+                    && request.resource.data.vaccineName is string
+                    && request.resource.data.dateGiven is timestamp
+                    && request.resource.data.validUntil is timestamp;
+      allow update, delete: if false;
+    }
+
+    // Source of truth for every checkpoint scan. Append-only: a scan is an
+    // audit record (its copy in users/{uid}/scanHistory must stay equal).
+    match /verifications/{verificationId} {
+      allow read: if isActive();
+      allow create: if isActive()
+                    && request.resource.data.inspectorUid == request.auth.uid
+                    && request.resource.data.permitId is string
+                    && request.resource.data.scannedAt is timestamp;
+      allow update, delete: if false;
+    }
+
+    // Subcollection: copy of an animal's shots (same ids as /vaccinations,
+    // written in the same batch). Append-only.
+    match /animals/{animalId}/vaccinations/{vaccinationId} {
+      allow read: if isActive();
+      allow create: if isActive()
+                    && request.resource.data.animalId == animalId
+                    && request.resource.data.vaccineName is string
+                    && request.resource.data.dateGiven is timestamp
+                    && request.resource.data.validUntil is timestamp;
+      allow update, delete: if false;
     }
   }
 }

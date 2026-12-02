@@ -38,7 +38,9 @@ class FarmerListTile extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       AppText(
-                        '${farmer.barangay}${farmer.contactNo == null ? '' : ' · ${farmer.contactNo}'}',
+                        '${farmer.barangay} · ${farmer.animalCount} '
+                        '${farmer.animalCount == 1 ? 'animal' : 'animals'}'
+                        '${farmer.contactNo == null ? '' : ' · ${farmer.contactNo}'}',
                         variant: AppTextVariant.caption,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

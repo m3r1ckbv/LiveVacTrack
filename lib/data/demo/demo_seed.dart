@@ -3,6 +3,7 @@ import '../enums/quarantine_status.dart';
 import '../enums/scan_result.dart';
 import '../enums/vax_status.dart';
 import '../models/animal.dart';
+import '../models/app_notification.dart';
 import '../models/farmer.dart';
 import '../models/permit.dart';
 import '../models/quarantine.dart';
@@ -434,5 +435,45 @@ class DemoSeed {
         signatureValid: true,
       ),
     );
+
+    // -------------------------------------------- notifications (per user)
+    // Stored under users/{uid}/notifications in Firestore.
+    for (final String uid in <String>['u-clerk', 'u-inspector']) {
+      store.addNotification(
+        uid,
+        AppNotification(
+          id: 'n-q1-$uid',
+          type: NotificationType.quarantineDeclared,
+          title: 'Quarantine: Barangay San Jose',
+          message: 'Suspected African Swine Fever detected in the barangay. '
+              'New permits from this area are blocked.',
+          createdAt: today.subtract(const Duration(days: 2)),
+          createdBy: 'u-disease',
+          related: const <String, String>{
+            'collection': 'quarantines',
+            'id': 'q1',
+            'label': 'Barangay San Jose',
+          },
+        ),
+      );
+      store.addNotification(
+        uid,
+        AppNotification(
+          id: 'n-q2-$uid',
+          type: NotificationType.quarantineLifted,
+          title: 'Quarantine lifted: Barangay Poblacion',
+          message: 'Permits can be issued for this area again.',
+          createdAt: today.subtract(const Duration(days: 20)),
+          read: true,
+          readAt: today.subtract(const Duration(days: 19)),
+          createdBy: 'u-disease',
+          related: const <String, String>{
+            'collection': 'quarantines',
+            'id': 'q2',
+            'label': 'Barangay Poblacion',
+          },
+        ),
+      );
+    }
   }
 }

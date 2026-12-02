@@ -41,9 +41,13 @@ class ErrorMapper {
     if (error is AppException) return error;
     if (error is FirebaseException) {
       switch (error.code) {
+        // Firestore refused the request under the deployed security rules.
+        // Usually the rules on the project are out of date for this data;
+        // it is not something another account approves.
         case 'permission-denied':
           return const AppException(
-            'Your role is not allowed to do that. Contact the vet office admin.',
+            'Firebase denied access to this data. The database security '
+            'rules may need to be updated.',
           );
         case 'unavailable':
           return const AppException(

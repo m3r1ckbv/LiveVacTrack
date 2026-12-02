@@ -5,11 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/services/psgc_location_service.dart';
 import '../data/demo/demo_store.dart';
 import '../data/firebase/firebase_auth_service.dart';
+import '../data/firebase/firebase_notification_repository.dart';
 import '../data/firebase/firebase_permit_repository.dart';
 import '../data/firebase/firebase_quarantine_repository.dart';
 import '../data/firebase/firebase_registry_repository.dart';
 import '../data/firebase/firebase_staff_account_service.dart';
 import '../data/firebase/firebase_vaccination_repository.dart';
+import '../data/repositories/notification_repository.dart';
 import '../data/repositories/permit_repository.dart';
 import '../data/repositories/quarantine_repository.dart';
 import '../data/repositories/registry_repository.dart';
@@ -60,6 +62,14 @@ final Provider<QuarantineRepository> quarantineRepositoryProvider =
     return DemoQuarantineRepository(ref.watch(demoStoreProvider));
   }
   return FirebaseQuarantineRepository(FirebaseFirestore.instance);
+});
+
+final Provider<NotificationRepository> notificationRepositoryProvider =
+    Provider<NotificationRepository>((Ref ref) {
+  if (ref.watch(demoModeProvider)) {
+    return DemoNotificationRepository(ref.watch(demoStoreProvider));
+  }
+  return FirebaseNotificationRepository(FirebaseFirestore.instance);
 });
 
 final Provider<StaffAccountService> staffAccountServiceProvider =

@@ -5,11 +5,18 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../core/constants/firestore_paths.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/errors/error_mapper.dart';
-import '../models/app_user.dart';
-import '../models/quarantine.dart';
-import '../repositories/quarantine_repository.dart';
 import '../../core/utils/quarantine_scope.dart';
+import '../enums/quarantine_status.dart';
+import '../models/app_notification.dart';
+import '../models/app_user.dart';
 import '../models/permit.dart';
+import '../models/quarantine.dart';
+import '../repositories/notification_repository.dart';
+import '../repositories/quarantine_repository.dart';
+import 'firebase_notification_repository.dart';
+
+/// One write added to a batch.
+typedef _Write = void Function(WriteBatch batch);
 
 /// Quarantines for official accounts.
 ///
@@ -19,6 +26,10 @@ import '../models/permit.dart';
 /// declaring or re-activating it revokes, in the same write, the permits
 /// issued there in the last [QuarantineScope.revokeWindowDays] days, and
 /// lifting it lets new permits be issued again.
+///
+/// Every change also notifies the clerks and inspectors, in the same batch,
+/// by adding a document to each one's `users/{uid}/notifications`
+/// subcollection.
 class FirebaseQuarantineRepository implements QuarantineRepository {
   FirebaseQuarantineRepository(this._firestore);
 
@@ -64,20 +75,36 @@ class FirebaseQuarantineRepository implements QuarantineRepository {
 
     final DateTime now = DateTime.now();
     final DocumentReference<Map<String, dynamic>> ref = _quarantines.doc();
-    return _commitWithRevocations(
-      area,
-      now,
-      (WriteBatch batch) => batch.set(ref, <String, dynamic>{
-        'areaId': area,
-        'areaName': areaName.trim().isEmpty ? area : areaName.trim(),
-        'reason': why,
-        'status': 'active',
-        'startedAt': Timestamp.fromDate(now),
-        'declaredBy': officer.id,
-        'sourceMessageId': null,
-        'createdAt': FieldValue.serverTimestamp(),
-      }),
+    final List<QueryDocumentSnapshot<Map<String, dynamic>>> affected =
+        await _affectedPermits(area, now);
+    final Quarantine quarantine = Quarantine(
+      id: ref.id,
+      areaId: area,
+      areaName: areaName.trim().isEmpty ? area : areaName.trim(),
+      reason: why,
+      status: QuarantineStatus.active,
+      startedAt: now,
+      declaredBy: officer.id,
     );
+
+    await _commitAll(<_Write>[
+      (WriteBatch batch) => batch.set(ref, <String, dynamic>{
+            'areaId': quarantine.areaId,
+            'areaName': quarantine.areaName,
+            'reason': why,
+            'status': 'active',
+            'startedAt': Timestamp.fromDate(now),
+            'declaredBy': officer.id,
+            // Copy of users/{declaredBy}.displayName (denormalized).
+            'declaredByName': officer.displayName,
+            'sourceMessageId': null,
+            'revokedPermitCount': affected.length,
+            'createdAt': FieldValue.serverTimestamp(),
+          }),
+      ..._revocations(affected, now, ref.id),
+      ...await _activationNotices(quarantine, affected, officer, now),
+    ]);
+    return affected.length;
   }
 
   @override
@@ -85,26 +112,39 @@ class FirebaseQuarantineRepository implements QuarantineRepository {
     required String quarantineId,
     required AppUser officer,
   }) async {
-    final Quarantine quarantine = await _load(quarantineId);
-    if (quarantine.isActive) {
+    final Quarantine loaded = await _load(quarantineId);
+    if (loaded.isActive) {
       throw const AppException('This quarantine is already active.');
     }
-    await _ensureMunicipalityFree(quarantine.areaId);
+    await _ensureMunicipalityFree(loaded.areaId);
 
     final DateTime now = DateTime.now();
-    await _commitWithRevocations(
-      quarantine.areaId,
-      now,
-      (WriteBatch batch) => batch.update(
-        _quarantines.doc(quarantine.id),
-        <String, dynamic>{
-          'status': 'active',
-          'startedAt': Timestamp.fromDate(now),
-          'liftedAt': null,
-          'updatedAt': FieldValue.serverTimestamp(),
-        },
-      ),
+    final List<QueryDocumentSnapshot<Map<String, dynamic>>> affected =
+        await _affectedPermits(loaded.areaId, now);
+    final Quarantine quarantine = Quarantine(
+      id: loaded.id,
+      areaId: loaded.areaId,
+      areaName: loaded.areaName,
+      reason: loaded.reason,
+      status: QuarantineStatus.active,
+      startedAt: now,
+      declaredBy: loaded.declaredBy,
     );
+
+    await _commitAll(<_Write>[
+      (WriteBatch batch) => batch.update(
+            _quarantines.doc(quarantine.id),
+            <String, dynamic>{
+              'status': 'active',
+              'startedAt': Timestamp.fromDate(now),
+              'liftedAt': null,
+              'revokedPermitCount': FieldValue.increment(affected.length),
+              'updatedAt': FieldValue.serverTimestamp(),
+            },
+          ),
+      ..._revocations(affected, now, quarantine.id),
+      ...await _activationNotices(quarantine, affected, officer, now),
+    ]);
   }
 
   @override
@@ -116,14 +156,100 @@ class FirebaseQuarantineRepository implements QuarantineRepository {
     if (!quarantine.isActive) {
       throw const AppException('This quarantine is already lifted.');
     }
-    await _write(
-      _quarantines.doc(quarantine.id).update(<String, dynamic>{
-        'status': 'lifted',
-        'liftedAt': Timestamp.fromDate(DateTime.now()),
-        'updatedAt': FieldValue.serverTimestamp(),
-      }),
-    );
+    final DateTime now = DateTime.now();
+    final List<String> audience = await _audience();
+    await _commitAll(<_Write>[
+      (WriteBatch batch) => batch.update(
+            _quarantines.doc(quarantine.id),
+            <String, dynamic>{
+              'status': 'lifted',
+              'liftedAt': Timestamp.fromDate(now),
+              'updatedAt': FieldValue.serverTimestamp(),
+            },
+          ),
+      for (final String uid in audience)
+        _notify(
+          uid,
+          NotificationTemplates.quarantineLifted(
+            id: '',
+            quarantine: quarantine,
+            createdBy: officer.id,
+            at: now,
+          ),
+        ),
+    ]);
   }
+
+  // ------------------------------------------------------------ notifications
+
+  /// Active clerks and inspectors: they issue and check permits, so they
+  /// must hear about quarantine changes.
+  Future<List<String>> _audience() async {
+    final QuerySnapshot<Map<String, dynamic>> users = await _serverGet(
+      _firestore
+          .collection(FirestorePaths.users)
+          .where('role', whereIn: NotificationTemplates.quarantineAudience)
+          .get(const GetOptions(source: Source.server)),
+    );
+    return users.docs
+        .where((QueryDocumentSnapshot<Map<String, dynamic>> doc) =>
+            doc.data()['disabled'] != true && doc.data()['removed'] != true)
+        .map((QueryDocumentSnapshot<Map<String, dynamic>> doc) => doc.id)
+        .toList();
+  }
+
+  /// A quarantine notice for every clerk and inspector, plus one
+  /// permits-revoked notice per clerk who issued a revoked permit.
+  Future<List<_Write>> _activationNotices(
+    Quarantine quarantine,
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> affected,
+    AppUser officer,
+    DateTime now,
+  ) async {
+    final List<String> audience = await _audience();
+    final Map<String, List<String>> byClerk = <String, List<String>>{};
+    for (final QueryDocumentSnapshot<Map<String, dynamic>> doc in affected) {
+      final String clerk = (doc.data()['requestedBy'] as String?) ?? '';
+      if (clerk.isEmpty) continue;
+      byClerk.putIfAbsent(clerk, () => <String>[]).add(doc.id);
+    }
+    return <_Write>[
+      for (final String uid in audience)
+        _notify(
+          uid,
+          NotificationTemplates.quarantineDeclared(
+            id: '',
+            quarantine: quarantine,
+            revokedCount: affected.length,
+            createdBy: officer.id,
+            at: now,
+          ),
+        ),
+      for (final MapEntry<String, List<String>> entry in byClerk.entries)
+        _notify(
+          entry.key,
+          NotificationTemplates.permitsRevoked(
+            id: '',
+            quarantine: quarantine,
+            permitIds: entry.value,
+            createdBy: officer.id,
+            at: now,
+          ),
+        ),
+    ];
+  }
+
+  /// Adds a notification to `users/{uid}/notifications`.
+  _Write _notify(String uid, AppNotification notification) {
+    final DocumentReference<Map<String, dynamic>> ref =
+        _firestore.collection(FirestorePaths.userNotifications(uid)).doc();
+    return (WriteBatch batch) => batch.set(
+          ref,
+          FirebaseNotificationRepository.newDocument(notification),
+        );
+  }
+
+  // ----------------------------------------------------------------- helpers
 
   /// One active quarantine per municipality/city: it already covers every
   /// barangay there.
@@ -156,13 +282,12 @@ class FirebaseQuarantineRepository implements QuarantineRepository {
     return Quarantine.fromMap(snapshot.id, snapshot.data()!);
   }
 
-  /// Writes the quarantine change and, in the same write, revokes the permits
-  /// it covers: issued in [areaId]'s municipality/city within the last
-  /// [QuarantineScope.revokeWindowDays] days. Returns how many were revoked.
-  Future<int> _commitWithRevocations(
+  /// Permits a quarantine on [areaId] starting at [now] revokes: issued in
+  /// the area's municipality/city within the last
+  /// [QuarantineScope.revokeWindowDays] days.
+  Future<List<QueryDocumentSnapshot<Map<String, dynamic>>>> _affectedPermits(
     String areaId,
     DateTime now,
-    void Function(WriteBatch batch) writeQuarantine,
   ) async {
     // Server side: issued permits from the window (index: status, issuedAt).
     // Client side: keep the ones in the same municipality/city.
@@ -177,40 +302,50 @@ class FirebaseQuarantineRepository implements QuarantineRepository {
           )
           .get(const GetOptions(source: Source.server)),
     );
-    final List<QueryDocumentSnapshot<Map<String, dynamic>>> affectedDocs =
-        recent.docs
-            .where((QueryDocumentSnapshot<Map<String, dynamic>> doc) =>
-                QuarantineScope.revokes(
-                  Permit.fromMap(doc.id, doc.data()),
-                  quarantineAreaId: areaId,
-                  quarantineAt: now,
-                ))
-            .toList();
+    return recent.docs
+        .where((QueryDocumentSnapshot<Map<String, dynamic>> doc) =>
+            QuarantineScope.revokes(
+              Permit.fromMap(doc.id, doc.data()),
+              quarantineAreaId: areaId,
+              quarantineAt: now,
+            ))
+        .toList();
+  }
 
+  List<_Write> _revocations(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> affected,
+    DateTime now,
+    String quarantineId,
+  ) {
     final Map<String, dynamic> revoke = <String, dynamic>{
       'status': 'revoked',
       'revokedAt': Timestamp.fromDate(now),
       'revokedReason': 'quarantine',
+      // Which quarantines/{id} revoked it (relationship).
+      'revokedByQuarantineId': quarantineId,
     };
+    return <_Write>[
+      for (final QueryDocumentSnapshot<Map<String, dynamic>> doc in affected)
+        (WriteBatch batch) => batch.update(doc.reference, revoke),
+    ];
+  }
 
-    // The quarantine goes in the first batch with as many revocations as fit,
-    // so in the usual case (under 500 permits) everything is one atomic write.
-    final List<QueryDocumentSnapshot<Map<String, dynamic>>> docs =
-        affectedDocs;
+  /// Commits [writes] in as few batches as possible. The quarantine change
+  /// comes first, so in the usual case (under 500 writes) the quarantine, its
+  /// revocations and its notifications are one atomic write.
+  Future<void> _commitAll(List<_Write> writes) async {
     WriteBatch batch = _firestore.batch();
-    writeQuarantine(batch);
-    int inBatch = 1;
-    for (final QueryDocumentSnapshot<Map<String, dynamic>> doc in docs) {
+    int inBatch = 0;
+    for (final _Write write in writes) {
       if (inBatch == _batchLimit) {
         await _write(batch.commit());
         batch = _firestore.batch();
         inBatch = 0;
       }
-      batch.update(doc.reference, revoke);
+      write(batch);
       inBatch++;
     }
-    await _write(batch.commit());
-    return docs.length;
+    if (inBatch > 0) await _write(batch.commit());
   }
 
   /// Runs a server read and turns "no connection" into a clear message.

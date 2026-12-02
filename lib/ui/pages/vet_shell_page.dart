@@ -13,6 +13,7 @@ import '../organisms/app_shell.dart';
 import '../organisms/profile_view.dart';
 import '../organisms/vaccination_form.dart';
 import 'animal_detail_page.dart';
+import 'notifications_page.dart';
 import 'page_helpers.dart';
 import 'change_password_page.dart';
 
@@ -29,6 +30,7 @@ class VetShellPage extends ConsumerWidget {
 
     return AppShell(
       title: 'Veterinary office',
+      actions: <Widget>[NotificationBell(user: user)],
       offline: ref.watch(isOfflineProvider),
       tabs: <ShellTab>[
         ShellTab(

@@ -51,3 +51,8 @@ app.*.map.json
 # `flutterfire configure`. See the *.example templates and README.md.
 lib/firebase_options.dart
 android/app/google-services.json
+
+# Node dependencies and service account keys for scripts/
+node_modules/
+*-firebase-adminsdk-*.json
+serviceAccountKey*.json

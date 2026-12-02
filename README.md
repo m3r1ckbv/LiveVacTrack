@@ -87,8 +87,29 @@ Demo mode stays fully offline and falls back to the four seeded
 - Declaring a quarantine revokes every issued permit in that area and blocks
   new ones.
 - Lists are paginated; the app does not use FCM push notifications.
-- Checkpoint scans are logged per permit and per animal; the animal detail
-  screen shows that animal's scan history, newest first.
+  In-app notifications live in each staff member's
+  `users/{uid}/notifications` subcollection (bell icon in every role's app
+  bar). Declaring or lifting a quarantine notifies every clerk and inspector,
+  and a clerk whose permits were revoked gets a list of them, in the same
+  batched write as the quarantine. Every vaccination is saved in
+  `vaccinations` and copied, in the same batch, to the animal's
+  `animals/{animalId}/vaccinations` subcollection (both append-only).
+  Every checkpoint scan is saved in `verifications` and copied, in the same
+  batch, to the inspector's `users/{uid}/scanHistory` subcollection.
+
+## Database design
+
+See [docs/DATABASE_DESIGN.md](docs/DATABASE_DESIGN.md) for the collections,
+fields, relationships, subcollection and denormalized data. To load
+fictional sample data into Firestore:
+
+```bash
+cd scripts && npm install
+node seed-sample-data.js --project livevactrack-3be1d   # --clear removes it
+```
+- Checkpoint scans are logged in `verifications` (with a copy in the
+  inspector's `users/{uid}/scanHistory`); the animal detail screen shows
+  that animal's scan history, newest first.
 
 ## Project structure
 

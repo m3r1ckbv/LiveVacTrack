@@ -2,7 +2,9 @@ import 'dart:async';
 
 import '../../core/config/app_config.dart';
 import '../../core/errors/app_exception.dart';
+import '../demo/demo_store.dart';
 import '../enums/user_role.dart';
+import '../repositories/notification_repository.dart';
 import '../models/app_user.dart';
 import '../models/staff_member.dart';
 import 'auth_service.dart';
@@ -86,6 +88,17 @@ class DemoStaffAccountService implements StaffAccountService {
           areaName: areaName,
         ),
         isDemo: false,
+      ),
+    );
+
+    DemoStore.instance.addNotification(
+      id,
+      NotificationTemplates.accountCreated(
+        id: 'n-welcome-$id',
+        displayName: displayName.trim(),
+        roleLabel: UserRole.fromWire(role).label,
+        createdBy: 'u-admin',
+        at: DateTime.now(),
       ),
     );
 

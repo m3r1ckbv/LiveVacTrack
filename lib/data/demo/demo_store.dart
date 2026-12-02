@@ -5,6 +5,7 @@ import '../enums/permit_status.dart';
 import '../enums/quarantine_status.dart';
 import '../enums/vax_status.dart';
 import '../models/animal.dart';
+import '../models/app_notification.dart';
 import '../models/farmer.dart';
 import '../models/permit.dart';
 import '../models/quarantine.dart';
@@ -31,6 +32,10 @@ class DemoStore {
   final List<Permit> _permits = <Permit>[];
   final List<Quarantine> _quarantines = <Quarantine>[];
   final List<Verification> _verifications = <Verification>[];
+
+  /// users/{uid}/notifications, keyed by recipient uid.
+  final Map<String, List<AppNotification>> _notifications =
+      <String, List<AppNotification>>{};
 
   Stream<T> _watch<T>(T Function() read) async* {
     yield read();
@@ -86,6 +91,21 @@ class DemoStore {
 
   void addAnimal(Animal animal) {
     _animals.add(animal);
+    // Same counter Firestore keeps on farmers/{id}.animalCount.
+    final int owner = _farmers.indexWhere((Farmer f) => f.id == animal.farmerId);
+    if (owner >= 0) {
+      final Farmer farmer = _farmers[owner];
+      _farmers[owner] = Farmer(
+        id: farmer.id,
+        fullName: farmer.fullName,
+        barangay: farmer.barangay,
+        areaId: farmer.areaId,
+        contactNo: farmer.contactNo,
+        registeredBy: farmer.registeredBy,
+        createdAt: farmer.createdAt,
+        animalCount: farmer.animalCount + 1,
+      );
+    }
     _animals.sort((Animal a, Animal b) => a.tagNo.compareTo(b.tagNo));
     _notify();
   }
@@ -158,7 +178,11 @@ class DemoStore {
   /// Revokes the permits a quarantine on [areaId] starting at [quarantineAt]
   /// covers: same municipality, issued in the last
   /// [QuarantineScope.revokeWindowDays] days.
-  int revokePermitsForArea(String areaId, {DateTime? quarantineAt}) {
+  int revokePermitsForArea(
+    String areaId, {
+    DateTime? quarantineAt,
+    List<Permit>? revoked,
+  }) {
     final DateTime at = quarantineAt ?? DateTime.now();
     int count = 0;
     for (int i = 0; i < _permits.length; i++) {
@@ -169,6 +193,7 @@ class DemoStore {
         quarantineAt: at,
       )) {
         _permits[i] = permit.copyWith(status: PermitStatus.revoked);
+        revoked?.add(_permits[i]);
         count++;
       }
     }
@@ -205,7 +230,9 @@ class DemoStore {
     _notify();
   }
 
-  void activateQuarantine(String quarantineId) {
+  /// Returns the permits the re-activated quarantine revoked.
+  List<Permit> activateQuarantine(String quarantineId) {
+    final List<Permit> revoked = <Permit>[];
     for (int i = 0; i < _quarantines.length; i++) {
       if (_quarantines[i].id == quarantineId) {
         final Quarantine q = _quarantines[i];
@@ -221,12 +248,24 @@ class DemoStore {
             declaredBy: q.declaredBy,
             sourceMessageId: q.sourceMessageId,
           );
-          revokePermitsForArea(q.areaId, quarantineAt: DateTime.now());
+          revokePermitsForArea(
+            q.areaId,
+            quarantineAt: DateTime.now(),
+            revoked: revoked,
+          );
           _notify();
         }
         break;
       }
     }
+    return revoked;
+  }
+
+  Quarantine? quarantineById(String id) {
+    for (final Quarantine quarantine in _quarantines) {
+      if (quarantine.id == id) return quarantine;
+    }
+    return null;
   }
 
   void liftQuarantine(String quarantineId) {
@@ -280,4 +319,40 @@ class DemoStore {
           rows.take(AppConfig.pageSize),
         );
       });
+
+  // ------------------------------------------------------------ notifications
+
+  Stream<List<AppNotification>> watchNotifications(String uid) =>
+      _watch<List<AppNotification>>(() {
+        final List<AppNotification> rows =
+            (_notifications[uid] ?? <AppNotification>[]).toList()
+              ..sort((AppNotification a, AppNotification b) =>
+                  b.createdAt.compareTo(a.createdAt));
+        return List<AppNotification>.unmodifiable(rows);
+      });
+
+  void addNotification(String uid, AppNotification notification) {
+    _notifications.putIfAbsent(uid, () => <AppNotification>[]).add(notification);
+    _notify();
+  }
+
+  void markNotificationRead(String uid, String notificationId) {
+    final List<AppNotification>? rows = _notifications[uid];
+    if (rows == null) return;
+    final int index =
+        rows.indexWhere((AppNotification n) => n.id == notificationId);
+    if (index < 0 || rows[index].read) return;
+    rows[index] = rows[index].copyWith(read: true, readAt: DateTime.now());
+    _notify();
+  }
+
+  void markAllNotificationsRead(String uid) {
+    final List<AppNotification>? rows = _notifications[uid];
+    if (rows == null) return;
+    final DateTime now = DateTime.now();
+    for (int i = 0; i < rows.length; i++) {
+      if (!rows[i].read) rows[i] = rows[i].copyWith(read: true, readAt: now);
+    }
+    _notify();
+  }
 }

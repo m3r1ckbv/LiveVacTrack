@@ -282,7 +282,9 @@ exports.verifyPermit = onCall(
     }
   }
 
-  await db.collection('verifications').add({
+  // Source of truth in verifications/{id}, plus a denormalized copy in the
+  // inspector's users/{uid}/scanHistory/{id}, in one batch.
+  const scan = {
     permitId,
     animalId: permit ? (permit.animalId || '') : '',
     result,
@@ -291,7 +293,15 @@ exports.verifyPermit = onCall(
     scannedAt: Timestamp.fromDate(checkedAt),
     wasOffline: false,
     signatureValid,
-  });
+  };
+  const scanRef = db.collection('verifications').doc();
+  const scanBatch = db.batch();
+  scanBatch.set(scanRef, scan);
+  scanBatch.set(
+    db.collection('users').doc(uid).collection('scanHistory').doc(scanRef.id),
+    scan,
+  );
+  await scanBatch.commit();
 
   return {
     result,
